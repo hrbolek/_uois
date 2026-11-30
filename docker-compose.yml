@@ -36,10 +36,6 @@ services:
       - 33001:8000
     volumes:
       - <<: *system-data-volume
-    # volumes:
-    # # for development
-    #   - ./server/htmls:/app/server/htmls
-    #   - ./server/config.json:/app/server/config.json
     depends_on:
       - postgres_credentials
 

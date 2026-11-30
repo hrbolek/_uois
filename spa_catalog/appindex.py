@@ -1,23 +1,23 @@
 import json
+import logging
 from fastapi import Request
 from fastapi.responses import HTMLResponse
 
-def loadMD(relativeFileName):
-    from .main import dirName
-    fullName = dirName + "/htmls/" + relativeFileName
+def loadMD(relativeFileName, html_dir):
+    fullName = html_dir / relativeFileName
     lines = []
     try:
         with open(fullName, "r", encoding="utf-8") as f:
             lines = f.readlines()
-    except:
-        pass
+    except FileNotFoundError:
+        logging.warning("Catalog description not found: %s", fullName)
     return ''.join(lines)
 
-def createCard(link, data):
+def createCard(link, data, html_dir):
     result = f"""<div class="card">
   <h2 class="card-header"><a href="/{link}/">{data["title"]}</a></h2>
   <div class="card-body">
-    <md-block>{loadMD(data["markdownfile"])}</md-block>
+    <md-block>{loadMD(data["markdownfile"], html_dir)}</md-block>
   </div>
   <div class="card-footer">
     By {data["authors"]}
@@ -25,13 +25,12 @@ def createCard(link, data):
 </div>"""
     return result
 
-async def createIndexResponse(request: Request):
-    from .main import configFile
+async def createIndexResponse(request: Request, config_file, html_dir):
     body = ""
-    with open(configFile, "r", encoding="utf-8") as f:
+    with open(config_file, "r", encoding="utf-8") as f:
         config = json.load(f)
         for key, value in config.items():
-            body = body + f'<div class="col col-md-3">{createCard(key, value)}</div>'
+            body = body + f'<div class="col col-md-3">{createCard(key, value, html_dir)}</div>'
 
     result = f"""<!doctype html>
 <html lang="en">

@@ -12,7 +12,7 @@ Role tohoto souboru:
     3. Z Entra hlaviček vytvoří interní JWT kompatibilní s dosavadním stackem.
     4. Interní JWT pošle v Authorization/Cookie vůči Apollo kontejneru.
     5. Odpověď z Apollo vrátí zpět klientovi.
-    6. Ostatní endpointy vrací jedinou HTML debug stránku.
+    6. Ostatní cesty předává volitelnému SPA katalogu, jinak vrací debug stránku.
     7. Pro kompatibilitu se stávajícími gql službami vystavuje:
        - /oauth/publickey
        - /oauth/userinfo
@@ -36,7 +36,7 @@ from typing import Any, Optional
 from pathlib import Path
 import httpx
 from fastapi import FastAPI, HTTPException, Header, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from jose import jwt
 from jose.exceptions import JWTError
 
@@ -84,6 +84,8 @@ LOCAL_USER_DEFAULT_ID = os.getenv("LOCAL_USER_DEFAULT_ID")
 DEBUG_SHOW_RAW_PRINCIPAL = os.getenv("DEBUG_SHOW_RAW_PRINCIPAL", "false").lower() == "true"
 
 HTTP_TIMEOUT_SECONDS = float(os.getenv("HTTP_TIMEOUT_SECONDS", "30"))
+SPA_CATALOG_URL = os.getenv("SPA_CATALOG_URL")
+LOGOUT_URL = os.getenv("LOGOUT_URL")
 
 
 # ---------------------------------------------------------------------
@@ -375,7 +377,7 @@ async def health():
 async def oauth_publickey():
     """
     Kompatibilní endpoint pro gql služby:
-        JWTPUBLICKEYURL=http://frontend:8000/oauth/publickey
+        JWTPUBLICKEYURL=http://uois_bridge:8000/oauth/publickey
     """
     return Response(
         content=authority.public_key_pem,
@@ -387,7 +389,7 @@ async def oauth_publickey():
 async def oauth_userinfo(authorization: str = Header(default="")):
     """
     Kompatibilní endpoint pro gql služby:
-        JWTRESOLVEUSERPATHURL=http://frontend:8000/oauth/userinfo
+        JWTRESOLVEUSERPATHURL=http://uois_bridge:8000/oauth/userinfo
 
     Očekává:
         Authorization: Bearer <access_token>
@@ -422,7 +424,7 @@ async def api_gql(request: Request):
     Jediný aplikační API endpoint bridge.
 
     Vstup:
-        Browser -> easy_entra_id -> tento frontend bridge
+        Browser -> easy_entra_id -> tento UOIS bridge
         easy_entra_id přidá x-ms-client-principal hlavičky.
 
     Výstup:
@@ -573,10 +575,44 @@ def build_debug_html(request: Request) -> str:
     
     return html_content
 
+@app.get("/logout")
+async def logout(request: Request):
+    if LOGOUT_URL:
+        return RedirectResponse(LOGOUT_URL, status_code=303)
+    return HTMLResponse(build_debug_html(request))
+
+
 @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
 async def spa_fallback(request: Request, path: str):
     """
-    Vše kromě explicitních rout výše vrací jednu HTML stránku.
-    Tím pádem /, /abc, /app/whatever i omylem zavolané endpointy zobrazí debug SPA.
+    Předá ostatní cesty katalogu, nebo zobrazí debug stránku bez konfigurace katalogu.
     """
-    return HTMLResponse(build_debug_html(request))
+    if not SPA_CATALOG_URL:
+        return HTMLResponse(build_debug_html(request))
+
+    excluded = {
+        "host", "connection", "content-length", "transfer-encoding",
+        "cookie", "authorization",
+    }
+    headers = {
+        key: value for key, value in request.headers.items()
+        if key.lower() not in excluded
+        and not key.lower().startswith("x-ms-client-principal")
+    }
+    try:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT_SECONDS, follow_redirects=False) as client:
+            upstream = await client.request(
+                request.method,
+                f"{SPA_CATALOG_URL.rstrip('/')}/{path}",
+                params=request.url.query,
+                headers=headers,
+                content=await request.body(),
+            )
+    except httpx.RequestError as e:
+        return JSONResponse(status_code=502, content={"detail": f"SPA catalog request failed: {e}"})
+
+    response_headers = {
+        key: value for key, value in upstream.headers.items()
+        if key.lower() not in {"connection", "content-length", "content-encoding", "transfer-encoding"}
+    }
+    return Response(content=upstream.content, status_code=upstream.status_code, headers=response_headers)

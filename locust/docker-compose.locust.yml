@@ -1,0 +1,188 @@
+name: uois-locust
+
+x-graphql-environment: &graphql-environment
+  POSTGRES_HOST: postgres_gql:5432
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: example
+  POSTGRES_DB: data
+  DEMO: "False"
+  DEMODATA: "True"
+
+x-graphql-service: &graphql-service
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; req = urllib.request.Request('http://localhost:8000/gql', data=b'{\"query\":\"query{__schema{types{name}}}\"}', headers={'Content-Type': 'application/json'}); urllib.request.urlopen(req, timeout=20)"]
+    interval: 5s
+    timeout: 25s
+    retries: 30
+    start_period: 30s
+  restart: on-failure:3
+  volumes:
+    - ../systemdata.hk2026.json:/app/systemdata.json:ro
+  depends_on:
+    postgres_gql:
+      condition: service_healthy
+
+x-postgres-service: &postgres-service
+  image: postgres:18
+  environment:
+    POSTGRES_USER: postgres
+    POSTGRES_PASSWORD: example
+    POSTGRES_DB: data
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U postgres -d data"]
+    interval: 5s
+    timeout: 5s
+    retries: 20
+  restart: on-failure:3
+
+services:
+  entra:
+    image: ghcr.io/hrbolek/easy_entra_id-fake:v0.12.0
+    environment:
+      TARGET_SERVER: http://uois_bridge:8000
+      FAKE_USERS_JSON: /app/fake_users.json
+      FAKE_LOGIN_HTML_PATH: /app/index.html
+      FAKE_AUTH_COOKIE: fake_easy_entra_user
+    ports:
+      - "127.0.0.1::8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/login')"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    depends_on:
+      uois_bridge:
+        condition: service_healthy
+
+  uois_bridge:
+    build:
+      context: ../uois_bridge
+    environment:
+      GQL_PROXY: http://apollo:3000/api/gql/
+      SPA_CATALOG_URL: http://spa_catalog:8000
+      LOGOUT_URL: /fake-logout
+      LOCAL_USER_MAP_JSON: '{"97c80a87-8206-4845-98df-2af25ed33916":"51d101a0-81f1-44ca-8366-6cf51432e8d6"}'
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: on-failure:3
+    depends_on:
+      apollo:
+        condition: service_healthy
+      spa_catalog:
+        condition: service_healthy
+      postgres_credentials:
+        condition: service_healthy
+
+  spa_catalog:
+    build:
+      context: ..
+      dockerfile: spa_catalog/Dockerfile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/index')"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  apollo:
+    image: hrbolek/apollo_federation
+    environment:
+      PORT: "3000"
+      SERVICES: >-
+        [
+          {"name": "ug", "url": "http://gql_ug:8000/gql"},
+          {"name": "office", "url": "http://gql_office:8000/gql"},
+          {"name": "granting", "url": "http://gql_granting:8000/gql"},
+          {"name": "projects", "url": "http://gql_projects:8000/gql"}
+        ]
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/api/gql?query=%7B__typename%7D', {headers: {'apollo-require-preflight': 'true'}}, r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: on-failure:3
+    depends_on:
+      gql_ug:
+        condition: service_healthy
+      gql_office:
+        condition: service_healthy
+      gql_granting:
+        condition: service_healthy
+      gql_projects:
+        condition: service_healthy
+
+  gql_ug:
+    <<: *graphql-service
+    image: hrbolek/gql_ug:0.11.0
+    environment:
+      <<: *graphql-environment
+      JWTPUBLICKEYURL: http://uois_bridge:8000/oauth/publickey
+      JWTRESOLVEUSERPATHURL: http://uois_bridge:8000/oauth/userinfo
+
+  gql_office:
+    <<: *graphql-service
+    image: hrbolek/gql_office:0.11.0
+    environment: &related-graphql-environment
+      <<: *graphql-environment
+      GQLUG_ENDPOINT_URL: http://gql_ug:8000/gql
+    depends_on: &related-graphql-dependencies
+      postgres_gql:
+        condition: service_healthy
+      gql_ug:
+        condition: service_healthy
+
+  gql_granting:
+    <<: *graphql-service
+    image: hrbolek/gql_granting:0.11.0
+    environment: *related-graphql-environment
+    depends_on: *related-graphql-dependencies
+
+  gql_projects:
+    <<: *graphql-service
+    image: hrbolek/gql_projects:0.11.0
+    environment: *related-graphql-environment
+    depends_on: *related-graphql-dependencies
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+
+  postgres_gql:
+    <<: *postgres-service
+    volumes:
+      - postgres_gql_data:/var/lib/postgresql
+
+  postgres_credentials:
+    <<: *postgres-service
+    volumes:
+      - postgres_credentials_data:/var/lib/postgresql
+
+  pgadmin:
+    image: dpage/pgadmin4
+    environment:
+      PGADMIN_DEFAULT_EMAIL: anoyne@anywhere.com
+      PGADMIN_DEFAULT_PASSWORD: example
+    ports:
+      - "127.0.0.1::80"
+    restart: always
+
+  valkey:
+    image: valkey/valkey:9.0.3-alpine
+    restart: always
+
+  locust:
+    image: locustio/locust:2.32.10
+    environment:
+      LOCUST_HOST: http://entra:8000
+      LOCUST_LOCUSTFILE: /mnt/locust/locustfile.py
+    ports:
+      - "127.0.0.1::8089"
+    volumes:
+      - ./:/mnt/locust:ro
+    depends_on:
+      entra:
+        condition: service_healthy
+
+volumes:
+  postgres_gql_data:
+  postgres_credentials_data:

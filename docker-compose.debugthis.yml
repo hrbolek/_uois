@@ -36,8 +36,8 @@ services:
       - <<: *system-data-volume
     # volumes:
     # # for development
-    #   - ./server/htmls:/app/server/htmls
-    #   - ./server/config.json:/app/server/config.json
+    #   - ./spa_catalog/htmls:/app/server/htmls
+    #   - ./spa_catalog/config.json:/app/server/config.json
     depends_on:
       - postgres_credentials
 

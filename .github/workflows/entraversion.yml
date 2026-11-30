@@ -6,55 +6,50 @@ on:
       - latest
     tags:
       - "v*.*.*"
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
   contents: read
   packages: write
 
-env:
-  REGISTRY: ghcr.io
-  IMAGE_MAIN: ghcr.io/${{ github.repository }}
-  IMAGE_FAKE: ghcr.io/${{ github.repository }}-fake
+concurrency:
+  group: publish-images-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
-
     strategy:
       fail-fast: false
       matrix:
         app:
-          - name: frontend
-            image: ghcr.io/hrbolek/frontend
+          - name: uois_bridge
+            context: ./uois_bridge
+            dockerfile: ./uois_bridge/Dockerfile
+            module: main
+          - name: spa-catalog
             context: .
-            dockerfile: ./Dockerfile
-
-          - name: frontend-entra
-            image: ghcr.io/hrbolek/frontend-entra
-            context: ./server_entra
-            dockerfile: ./server_entra/Dockerfile
-
+            dockerfile: ./spa_catalog/Dockerfile
+            module: spa_catalog.main
         base:
           - id: py3.12-bookworm
             python_image: python:3.12-slim-bookworm
+            python_version: "3.12"
             default: false
-            experimental: false
-
           - id: py3.13-bookworm
             python_image: python:3.13-slim-bookworm
+            python_version: "3.13"
             default: true
-            experimental: false
-
           - id: py3.14-bookworm
             python_image: python:3.14-slim-bookworm
+            python_version: "3.14"
             default: false
-            experimental: false
-
           - id: py3.14-trixie
             python_image: python:3.14-slim-trixie
+            python_version: "3.14"
             default: false
-            experimental: false            
 
     steps:
       - name: Checkout
@@ -65,64 +60,93 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Login to GHCR
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-
-      - name: Extract base metadata
-        id: vars
-        shell: bash
-        run: |
-          SHORT_SHA="${GITHUB_SHA::7}"
-          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            VERSION="${GITHUB_REF_NAME}"
-          else
-            VERSION="${GITHUB_REF_NAME}"
-          fi
-
-          SAFE_VERSION="${VERSION//\//-}"
-          echo "version=${SAFE_VERSION}" >> "$GITHUB_OUTPUT"
-
-      - name: Compose tags
+      - name: Prepare image tags
         id: tags
         shell: bash
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          APP_NAME: ${{ matrix.app.name }}
+          BASE_ID: ${{ matrix.base.id }}
+          DEFAULT_BASE: ${{ matrix.base.default }}
         run: |
-          IMAGE="${{ matrix.app.image }}"
-          BASE_ID="${{ matrix.base.id }}"
-          VERSION="${{ steps.vars.outputs.version }}"
-          SHORT_SHA="${{ steps.vars.outputs.short_sha }}"
-
-          TAGS="${IMAGE}:${VERSION}-${BASE_ID}"
-
-          if [[ "${{ matrix.base.default }}" == "true" ]]; then
-            TAGS="${TAGS}"$'\n'"${IMAGE}:${VERSION}"
-
-            if [[ "${GITHUB_REF_NAME}" == "latest" ]]; then
-              TAGS="${TAGS}"$'\n'"${IMAGE}:latest"
-            fi
+          set -euo pipefail
+          if [[ -z "$DOCKER_USERNAME" ]]; then
+            echo "DOCKER_USERNAME secret is required" >&2
+            exit 1
+          fi
+          VERSION="${GITHUB_REF_NAME//\//-}"
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          HUB_USER="${DOCKER_USERNAME,,}"
+          if [[ ! "$VERSION" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
+            echo "Ref name cannot be used as an image tag: $VERSION" >&2
+            exit 1
           fi
 
+          tags=()
+          for image in "${HUB_USER}/${APP_NAME}" "ghcr.io/${OWNER}/${APP_NAME}"; do
+            tags+=("${image}:${VERSION}-${BASE_ID}" "${image}:sha-${GITHUB_SHA}-${BASE_ID}")
+            if [[ "$DEFAULT_BASE" == "true" ]]; then
+              tags+=("${image}:${VERSION}" "${image}:sha-${GITHUB_SHA}")
+            fi
+          done
+          for image in "${tags[@]}"; do
+            tag="${image##*:}"
+            if (( ${#tag} > 128 )); then
+              echo "Image tag is too long: $tag" >&2
+              exit 1
+            fi
+          done
           {
-            echo "tags<<EOF"
-            echo "${TAGS}"
+            echo "images<<EOF"
+            printf '%s\n' "${tags[@]}"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Build and push ${{ matrix.app.name }} on ${{ matrix.base.id }}
+      - name: Build ${{ matrix.app.name }} on ${{ matrix.base.id }}
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.app.context }}
           file: ${{ matrix.app.dockerfile }}
-          push: true
+          load: true
+          tags: uois-publish-check:${{ matrix.app.name }}-${{ matrix.base.id }}
           build-args: |
             PYTHON_IMAGE=${{ matrix.base.python_image }}
-          tags: ${{ steps.tags.outputs.tags }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.base.name=${{ matrix.base.python_image }}
+
+      - name: Check Python version and application import
+        env:
+          LOCAL_IMAGE: uois-publish-check:${{ matrix.app.name }}-${{ matrix.base.id }}
+          PYTHON_VERSION: ${{ matrix.base.python_version }}
+          APP_MODULE: ${{ matrix.app.module }}
+        run: |
+          docker run --rm --entrypoint python -e DEMO=False "$LOCAL_IMAGE" \
+            -c 'import importlib, sys; assert sys.version_info[:2] == tuple(map(int, sys.argv[1].split("."))), sys.version; importlib.import_module(sys.argv[2])' \
+            "$PYTHON_VERSION" "$APP_MODULE"
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Publish the checked image
+        shell: bash
+        env:
+          LOCAL_IMAGE: uois-publish-check:${{ matrix.app.name }}-${{ matrix.base.id }}
+          IMAGE_TAGS: ${{ steps.tags.outputs.images }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r image; do
+            docker tag "$LOCAL_IMAGE" "$image"
+            docker push "$image"
+          done <<< "$IMAGE_TAGS"
