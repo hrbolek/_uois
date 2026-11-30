@@ -467,50 +467,6 @@ scrape_configs:
 Public availability was checked on 2026-11-30 without GitHub authentication.
 The result is a snapshot and does not assess repository contents.
 
-| Person / GitHub nickname | Role | Project Job | Period | Repository | Availability |
-|:------------------------:|:----:|:------------|:------:|:-----------|:-------------|
-| LukasZdrazilek | Student | GQL Projects | 2023/9 - 2024/6 | [GQL_Projects](https://github.com/LukasZdrazilek/GQL_Projects) | Public |
-| bublos | Student | frontend - events | 2023/9 - 2024/6 | [frontendui](https://github.com/bublos/frontendui) | Public |
-| antoninfrajt | Student | frontend - facilities | 2023/9 - 2024/6 | [frontendui](https://github.com/antoninfrajt/frontendui) | Public |
-| White0027 | Student | frontend - granting | 2023/9 - 2024/6 | [Projekt](https://github.com/White0027/Projekt) | Public |
-| kristl63 | Student | frontend - lessons | 2023/9 - 2024/6 | [frontendui](https://github.com/kristl63/frontendui) | Public |
-| k4rleak | Student | frontend - publications | 2023/9 - 2024/6 | [frontendui](https://github.com/k4rleak/frontendui) | Public |
-| dadulkaticha | Student | frontend - surveys | 2023/9 - 2024/6 | [frontendui](https://github.com/dadulkaticha/frontendui) | Public |
-| nikdo3 | Student | frontend - forms | 2023/9 - 2024/6 | [frontendui_mirda](https://github.com/nikdo3/frontendui_mirda) | Public |
-| lukylinek | Student | Faculty view | 2024/9 - 2025/6 | [frontendui](https://github.com/lukylinek/frontendui) | Public |
-| schizo-coder-i-came-from-universe | Student | Faculty view | 2024/9 - 2025/6 | [frontendui](https://github.com/schizo-coder-i-came-from-universe/frontendui) | Public |
-| patrikpansky | Student | Applications view | 2024/9 - 2025/6 | [frontendui](https://github.com/patrikpansky/frontendui) | Public |
-| FusiikCz | Student | Applications view | 2024/9 - 2025/6 | [frontendui](https://github.com/FusiikCz/frontendui) | Public |
-| Adax2 | Student | Applicants - administration | 2024/9 - 2025/6 | [frontendui](https://github.com/Adax2/frontendui) | Public |
-| terezavasickova | Student | Applicants - administration | 2024/9 - 2025/6 | [frontendui](https://github.com/terezavasickova/frontendui) | Public |
-| jakubvf | Student | Applicant - administration | 2024/9 - 2025/6 | [frontendui](https://github.com/jakubvf/frontendui) | Public |
-| Tapi1106 | Student | Exam view | 2024/9 - 2025/6 | [frontendui](https://github.com/Tapi1106/frontendui) | Public |
-| Storm788 | Student | Exam view | 2024/9 - 2025/6 | [frontendui](https://github.com/Storm788/frontendui) | Public |
-| Blacki005 | Student | Applicant page | 2024/9 - 2025/6 | [frontendui](https://github.com/Blacki005/frontendui); [monorepo link](https://github.com/Blacki005/frontendui/tree/monorepo) | Repository public; monorepo link returned 404 |
-| SickSkater | Student | Applicant page | 2024/9 - 2025/6 | [frontendui](https://github.com/SickSkater/frontendui) | Public |
-| DanielBi1ek | Student | Study programme page | 2024/9 - 2025/6 | [frontendui/monorepo](https://github.com/DanielBi1ek/frontendui/tree/monorepo) | Public |
-| TomasHouzvicka | Student | Study programme page | 2024/9 - 2025/6 | [frontendui](https://github.com/TomasHouzvicka/frontendui) | Public |
-| Mopstar | Student | Subject page | 2024/9 - 2025/6 | [frontendui](https://github.com/Mopstar/frontendui) | Public |
-| antoninfrajt | Student | Subject page | 2024/9 - 2025/6 | [frontendui](https://github.com/antoninfrajt/frontendui) | Public |
-| vojtechvel | Student | Subject semester page | 2024/9 - 2025/6 | [frontendui](https://github.com/vojtechvel/frontendui) | Public |
-| otakarszaffner | Student | Subject semester page | 2024/9 - 2025/6 | [frontendui](https://github.com/otakarszaffner/frontendui) | Public |
-| OndrejHanak666 | Student | Study plan | 2024/9 - 2025/6 | [frontendui](https://github.com/OndrejHanak666/frontendui) | Public |
-| kamilamilarova | Student | Study plan | 2024/9 - 2025/6 | [frontendui](https://github.com/kamilamilarova/frontendui) | Public |
-| johankak | Student | Study group | 2024/9 - 2025/6 | [frontendui](https://github.com/johankak/frontendui) | Public |
-| matejtresnak | Student | Study group | 2024/9 - 2025/6 | [frontendui](https://github.com/matejtresnak/frontendui) | Public |
-| velkayolanda | Student | SubjectGQLModel | 2025/9 - 2026/6 | [frontendui](https://github.com/velkayolanda/frontendui) | Public |
-| lukaskalensky | Student | StudyPlanGQLModel | 2025/9 - 2026/6 | [Kalensky_frontendui](https://github.com/lukaskalensky/Kalensky_frontendui) | Public |
-| vojta19 | Student | FinanceGQLModel | 2025/9 - 2026/6 | [frontendui](https://github.com/vojta19/frontendui) | Public |
-| TomasR04 | Student | ProgramGQLModel | 2025/9 - 2026/6 | [frontendui](https://github.com/TomasR04/frontendui) | Public |
-| pajanekkk | Student | UserGQLModel + StudentGQLModel | 2025/9 - 2026/6 | [frontendui](https://github.com/pajanekkk/frontendui) | Public |
-| Maya0552 | Student | SemesterGQLModel | 2025/9 - 2026/6 | [frontendui](https://github.com/Maya0552/frontendui) | Public |
-| NikiHal013 | Student | ExamGQLModel | 2025/9 - 2026/6 | [frontendui-Exam](https://github.com/NikiHal013/frontendui-Exam) | Public |
-| lukylinek | Student | ProjectGQLModel | 2025/9 - 2026/6 | [frontendui](https://github.com/lukylinek/frontendui) | Public |
-| kopec-221 | Student | EventGQLModel | 2025/9 - 2026/6 | [frontendui](https://github.com/kopec-221/frontendui) | Public |
-| Svejkys | Student | Attendance | 2025/9 - 2026/6 | [frontendui](https://github.com/Svejkys/frontendui) | Public |
-| SmerovacDusan | Student | EventGQLModel | 2025/9 - 2026/6 | [frontendui](https://github.com/SmerovacDusan/frontendui) | Public |
-| Speron4 | Student | EvaluationGQLModel + EventGQLModel | 2025/9 - 2026/6 | [frontendui](https://github.com/Speron4/frontendui) | Public |
-
 
 ## Current Notes
 The Compose configurations bind-mount system data files from the host.
