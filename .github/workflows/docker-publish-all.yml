@@ -172,12 +172,25 @@ jobs:
           build-args: |
             PYTHON_IMAGE=${{ matrix.base.python_image }}
 
+      # Import main.py odhali nekompatibilni zavislosti (napr. zmena API
+      # Strawberry). Sluzba pri importu vyzaduje nektere env promenne,
+      # proto se predavaji dummy hodnoty - nic se nepripojuje.
       - name: Check Python version and application import
         if: env.SKIP != 'true'
         env:
           LOCAL_IMAGE: publish-check:${{ matrix.repo }}-${{ matrix.base.id }}
         run: |
-          docker run --rm --entrypoint python -e DEMO=False "$LOCAL_IMAGE" \
+          docker run --rm --entrypoint python \
+            -e DEMO=False \
+            -e DEMODATA=False \
+            -e JWTPUBLICKEYURL=http://localhost:8000/oauth/publickey \
+            -e JWTRESOLVEUSERPATHURL=http://localhost:8000/oauth/userinfo \
+            -e GQLUG_ENDPOINT_URL=http://localhost:8000/gql \
+            -e POSTGRES_HOST=localhost:5432 \
+            -e POSTGRES_USER=postgres \
+            -e POSTGRES_PASSWORD=example \
+            -e POSTGRES_DB=data \
+            "$LOCAL_IMAGE" \
             -c 'import importlib, sys; assert sys.version_info[:2] == tuple(map(int, sys.argv[1].split("."))), sys.version; importlib.import_module("main")' \
             "$PYTHON_VERSION"
 
@@ -196,3 +209,4 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.base.name=${{ matrix.base.python_image }}
+
