@@ -1,0 +1,315 @@
+﻿version: "3.8"
+
+# Fake Entra stack — vsechny obrazy z online registru.
+#
+# Vychazi z docker-compose.entra.yml, ale NEBUILD nic lokalne:
+#   uois_bridge  -> hrbolek/uois_bridge:latest   (Docker Hub)
+#   spa_catalog  -> hrbolek/spa-catalog:latest   (Docker Hub)
+# Ostatni sluzby uz image z registru pouzivaly.
+#
+# Usporadani portu je shodne s docker-compose.entra.yml a
+# docker-compose.hk2026.yml, takze stacky lze zaměnit:
+#
+#   33001  vstup do prohlizece (entra)
+#   33002  apollo gateway
+#   33003  gql_ug
+#   33004  gql_office
+#   33005  gql_granting
+#   33006  gql_projects
+#   33008  uois_bridge  <- NAVIC, pro vyvoj gql_* kontejneru na hostu
+#   5432   postgres_gql
+#   5433   postgres_credentials
+#   31122  pgadmin
+#   31123  valkey
+#
+# Overovani autentizace z hostu
+# -----------------------------
+# Bridge je v tomto souboru publikovan na 33008, takze vyvojovy gql_*
+# kontejner bezici na hostu muze overit JWT, ktery vznikl prihlasenim
+# ve stacku:
+#
+#   JWTPUBLICKEYURL=http://localhost:33008/oauth/publickey
+#   JWTRESOLVEUSERPATHURL=http://localhost:33008/oauth/userinfo
+#
+# Bridge ocekava v /oauth/userinfo hlavicku `Authorization: Bearer <access_token>`,
+# kde access_token je hodnota z interniho JWT (cookie `authorization`).
+# Gql sluzby to delaji automaticky, viz uois_bridge/main.py.
+#
+# Pozn.: fake entra na 33001 NEPROXYUJE /oauth/* — vraci vlastni HTML.
+# Proto je bridge publikovan samostatne na 33008.
+#
+# Overeny postup pro vyvoj novy gql_* sluzby
+# ------------------------------------------
+# 1) Prihlaseni ve stacku (http://localhost:33001/login) vytvori cookie
+#    `authorization`, ktera je PRIMO interni RS256 JWT. Bridge ji nastavuje
+#    v odpovedi na POST /api/gql (httponly, samesite=lax).
+#
+# 2) Dev kontejner spustte s temito promennymi:
+#
+#      JWTPUBLICKEYURL=http://host.docker.internal:33008/oauth/publickey
+#      JWTRESOLVEUSERPATHURL=http://host.docker.internal:33008/oauth/userinfo
+#
+#    (z hostu, napr. uvicorn, staci http://localhost:33008/...)
+#
+# 3) Kazdy request do dev kontejneru poslete s Cookie: authorization=<jwt>.
+#    Kontejner si podpis overi lokalne pres publickey a pri prvnim requestu
+#    si vyzada userinfo (Bearer <access_token> z JWT) — stejne jako ostatni
+#    gql_* sluzby ve stacku.
+#
+# Overeno: cookie z loginu ve stacku vraci spravna data i role uzivatele
+# v novem kontejneru; bez cookie vraci "UGWhoAmIExtension: Unauthenticated".
+#
+# Pozor: PowerShell Invoke-RestMethod nekdy rozseka dlouhou Cookie hlavicku
+# (JWT ma ~770 znaku). Pro testy z hostu pouzijte curl.exe.
+
+x-services-volume:
+  &system-data-volume
+  type: bind
+  source: ./systemdata.hk2026.json
+  target: /app/systemdata.json
+
+services:
+  entra:
+    image: ghcr.io/hrbolek/easy_entra_id-fake:v0.12.0
+    environment:
+      - TARGET_SERVER=http://uois_bridge:8000
+      - FAKE_USERS_JSON=/app/fake_users.json
+      - FAKE_LOGIN_HTML_PATH=/app/index.html
+      - FAKE_AUTH_COOKIE=fake_easy_entra_user
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/login')"]
+      interval: 60s
+      retries: 3
+      start_period: 60s
+      timeout: 10s
+    restart: on-failure:3
+    ports:
+      - 33001:8000
+    depends_on:
+      - uois_bridge
+
+  uois_bridge:
+    image: hrbolek/uois_bridge:latest
+    environment:
+      - DEMO=True
+      - DEMODATA=True
+      - POSTGRES_HOST=postgres_credentials:5432
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=example
+      - POSTGRES_DB=data
+      - GQL_PROXY=http://apollo:3000/api/gql/
+      - SPA_CATALOG_URL=http://spa_catalog:8000
+      - LOGOUT_URL=/fake-logout
+      - SALT=fe1c71b2-74c0-41e5-978f-eecbffac7418
+      - ADMIN_DEFAULT_EMAIL=john.newbie@world.com
+      - ADMIN_DEFAULT_PASSWORD=john.newbie@world.com
+      - |
+        LOCAL_USER_MAP_JSON={
+          "97c80a87-8206-4845-98df-2af25ed33916": "51d101a0-81f1-44ca-8366-6cf51432e8d6"
+        }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 60s
+      retries: 3
+      start_period: 60s
+      timeout: 10s
+    restart: on-failure:3
+    ports:
+      # Publikovano pro vyvoj dalsich gql_* kontejneru na hostu.
+      # Dev kontejner pak overuje JWT pres:
+      #   JWTPUBLICKEYURL=http://localhost:33008/oauth/publickey
+      #   JWTRESOLVEUSERPATHURL=http://localhost:33008/oauth/userinfo
+      - 33008:8000
+    volumes:
+      - <<: *system-data-volume
+      - source: ./uois_bridge/index.html
+        target: /app/index.html
+        type: bind
+    depends_on:
+      - postgres_credentials
+      - spa_catalog
+
+  spa_catalog:
+    image: hrbolek/spa-catalog:latest
+
+  apollo:
+    image: hrbolek/apollo_federation
+    environment:
+      - PORT=3000
+      - |
+        SERVICES=
+        [
+          {"name": "ug", "url": "http://gql_ug:8000/gql"},
+          {"name": "office", "url": "http://gql_office:8000/gql"},
+          {"name": "granting", "url": "http://gql_granting:8000/gql"},
+          {"name": "projects", "url": "http://gql_projects:8000/gql"}
+        ]
+    healthcheck:
+      interval: 60s
+      retries: 3
+      start_period: 60s
+      timeout: 10s
+    restart: on-failure:3
+    ports:
+      - 33002:3000
+    deploy:
+      replicas: 1
+    depends_on:
+      - gql_ug
+      - gql_office
+      - gql_granting
+      - gql_projects
+
+  gql_ug:
+    image: hrbolek/gql_ug:0.11.0
+    environment:
+      - POSTGRES_HOST=postgres_gql:5432
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=example
+      - POSTGRES_DB=data
+      - JWTPUBLICKEYURL=http://uois_bridge:8000/oauth/publickey
+      - JWTRESOLVEUSERPATHURL=http://uois_bridge:8000/oauth/userinfo
+      - DEMO=False
+      - DEMODATA=True
+    healthcheck:
+      test: "curl -f -H 'Content-Type: application/json' -X POST -d '{\"query\":\"query{__schema{types{name}}}\"}' http://localhost:8000/gql || exit 1"
+      interval: 60s
+      retries: 3
+      start_period: 60s
+      timeout: 10s
+    restart: on-failure:3
+    ports:
+      - 33003:8000
+    volumes:
+      - <<: *system-data-volume
+    depends_on:
+      - postgres_gql
+
+  gql_office:
+    image: hrbolek/gql_office:0.11.0
+    environment:
+      - POSTGRES_HOST=postgres_gql:5432
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=example
+      - POSTGRES_DB=data
+      - GQLUG_ENDPOINT_URL=http://gql_ug:8000/gql
+      - DEMO=False
+      - DEMODATA=True
+    healthcheck:
+      test: "curl -f -H 'Content-Type: application/json' -X POST -d '{\"query\":\"query{__schema{types{name}}}\"}' http://localhost:8000/gql || exit 1"
+      interval: 60s
+      retries: 3
+      start_period: 60s
+      timeout: 10s
+    restart: on-failure:3
+    ports:
+      - 33004:8000
+    volumes:
+      - <<: *system-data-volume
+    depends_on:
+      - postgres_gql
+      - gql_ug
+
+  gql_granting:
+    image: hrbolek/gql_granting:0.11.0
+    environment:
+      - POSTGRES_HOST=postgres_gql:5432
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=example
+      - POSTGRES_DB=data
+      - GQLUG_ENDPOINT_URL=http://gql_ug:8000/gql
+      - DEMO=False
+      - DEMODATA=True
+    healthcheck:
+      test: "curl -f -H 'Content-Type: application/json' -X POST -d '{\"query\":\"query{__schema{types{name}}}\"}' http://localhost:8000/gql || exit 1"
+      interval: 60s
+      retries: 3
+      start_period: 60s
+      timeout: 10s
+    restart: on-failure:3
+    ports:
+      - 33005:8000
+    volumes:
+      - <<: *system-data-volume
+    depends_on:
+      - postgres_gql
+      - gql_ug
+
+  gql_projects:
+    image: hrbolek/gql_projects:0.11.0
+    environment:
+      - POSTGRES_HOST=postgres_gql:5432
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=example
+      - POSTGRES_DB=data
+      - GQLUG_ENDPOINT_URL=http://gql_ug:8000/gql
+      - DEMO=False
+      - DEMODATA=True
+    healthcheck:
+      test: "curl -f -H 'Content-Type: application/json' -X POST -d '{\"query\":\"query{__schema{types{name}}}\"}' http://localhost:8000/gql || exit 1"
+      interval: 60s
+      retries: 3
+      start_period: 60s
+      timeout: 10s
+    restart: on-failure:3
+    ports:
+      - 33006:8000
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+    volumes:
+      - <<: *system-data-volume
+    depends_on:
+      - postgres_gql
+      - gql_ug
+
+  postgres_gql:
+    image: postgres
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=example
+      - POSTGRES_DB=data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+    restart: on-failure:3
+    ports:
+      - 5432:5432
+
+  postgres_credentials:
+    image: postgres
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=example
+      - POSTGRES_DB=data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+    restart: on-failure:3
+    ports:
+      - 5433:5432
+
+  pgadmin:
+    image: dpage/pgadmin4
+    restart: always
+    environment:
+      - PGADMIN_DEFAULT_EMAIL=anoyne@anywhere.com
+      - PGADMIN_DEFAULT_PASSWORD=example
+    healthcheck:
+      test: ["CMD", "wget", "-O", "-", "http://localhost:80/misc/ping"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+    ports:
+      - 31122:80
+
+  valkey:
+    image: valkey/valkey:9.0.3-alpine
+    restart: always
+    ports:
+      - 31123:6379
+
+
+

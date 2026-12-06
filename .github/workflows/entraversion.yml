@@ -1,4 +1,4 @@
-name: Build and publish Docker images
+﻿name: Build and publish Docker images
 
 on:
   push:
@@ -57,6 +57,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -102,11 +105,13 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Build ${{ matrix.app.name }} on ${{ matrix.base.id }}
+      # Kontrolni build jen pro amd64, aby sel image nacist do lokalniho daemonu.
+      - name: Build ${{ matrix.app.name }} on ${{ matrix.base.id }} for check
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.app.context }}
           file: ${{ matrix.app.dockerfile }}
+          platforms: linux/amd64
           load: true
           tags: uois-publish-check:${{ matrix.app.name }}-${{ matrix.base.id }}
           build-args: |
@@ -139,14 +144,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: Publish the checked image
-        shell: bash
-        env:
-          LOCAL_IMAGE: uois-publish-check:${{ matrix.app.name }}-${{ matrix.base.id }}
-          IMAGE_TAGS: ${{ steps.tags.outputs.images }}
-        run: |
-          set -euo pipefail
-          while IFS= read -r image; do
-            docker tag "$LOCAL_IMAGE" "$image"
-            docker push "$image"
-          done <<< "$IMAGE_TAGS"
+      # Multi-arch build a push. Cache z kontrolniho buildu se vyuzije.
+      - name: Build and push ${{ matrix.app.name }} on ${{ matrix.base.id }} (amd64 + arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.app.context }}
+          file: ${{ matrix.app.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.images }}
+          build-args: |
+            PYTHON_IMAGE=${{ matrix.base.python_image }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.base.name=${{ matrix.base.python_image }}

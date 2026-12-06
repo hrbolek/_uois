@@ -1,0 +1,366 @@
+﻿version: "3.8"
+
+# Fake Entra stack — hardening varianta s izolovanymi sitemi.
+#
+# Kazda dvojice sluzeb, ktera spolu komunikuje, ma vlastni interni sit.
+# Diky tomu plati minimalni privilegium: kontejner vidi jen ty sluzby,
+# se kterymi skutecne komunikuje.
+#
+# Topologie siti:
+#
+#   net_visible                        entra, uois_bridge, gql_ug, postgres_gql
+#   net_entra_bridge                   entra -> uois_bridge
+#   net_bridge_catalog                 uois_bridge -> spa_catalog
+#   net_bridge_apollo                  uois_bridge -> apollo
+#   net_bridge_postgres_credentials    uois_bridge -> postgres_credentials
+#   net_bridge_gql_ug                  uois_bridge -> gql_ug (oauth)
+#   net_apollo_gql                     apollo -> gql_ug, gql_office, gql_granting, gql_projects
+#   net_gql_postgres_gql               gql_* -> postgres_gql
+#   net_gql_ug                         gql_office, gql_granting, gql_projects -> gql_ug
+#   net_gql_valkey                     gql_* -> valkey
+#   net_pgadmin_postgres_gql           pgadmin -> postgres_gql
+#   net_pgadmin_postgres_credentials   pgadmin -> postgres_credentials
+#
+# Usporadani portu je shodne s docker-compose.entra.yml a docker-compose.hk2026.yml,
+# takze stacky lze zaměnit:
+#
+#   33001  vstup do prohlizece (entra)
+#   33002  apollo gateway
+#   33003  gql_ug
+#   33004  gql_office
+#   33005  gql_granting
+#   33006  gql_projects
+#   5432   postgres_gql
+#   5433   postgres_credentials
+#   31122  pgadmin
+#   31123  valkey
+
+x-services-volume:
+  &system-data-volume
+  type: bind
+  source: ./systemdata.hk2026.json
+  target: /app/systemdata.json
+
+services:
+  entra:
+    image: ghcr.io/hrbolek/easy_entra_id-fake:v0.12.0
+    environment:
+      - TARGET_SERVER=http://uois_bridge:8000
+      - FAKE_USERS_JSON=/app/fake_users.json
+      - FAKE_LOGIN_HTML_PATH=/app/index.html
+      - FAKE_AUTH_COOKIE=fake_easy_entra_user
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/login')"]
+      interval: 60s
+      retries: 3
+      start_period: 60s
+      timeout: 10s
+    restart: on-failure:3
+    ports:
+      - 33001:8000
+    depends_on:
+      - uois_bridge
+    networks:
+      - net_visible
+      - net_entra_bridge
+
+  uois_bridge:
+    build:
+      context: ./uois_bridge
+    environment:
+      - DEMO=True
+      - DEMODATA=True
+      - POSTGRES_HOST=postgres_credentials:5432
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=example
+      - POSTGRES_DB=data
+      - GQL_PROXY=http://apollo:3000/api/gql/
+      - SPA_CATALOG_URL=http://spa_catalog:8000
+      - LOGOUT_URL=/fake-logout
+      - SALT=fe1c71b2-74c0-41e5-978f-eecbffac7418
+      - ADMIN_DEFAULT_EMAIL=john.newbie@world.com
+      - ADMIN_DEFAULT_PASSWORD=john.newbie@world.com
+      - |
+        LOCAL_USER_MAP_JSON={
+          "97c80a87-8206-4845-98df-2af25ed33916": "51d101a0-81f1-44ca-8366-6cf51432e8d6"
+        }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 60s
+      retries: 3
+      start_period: 60s
+      timeout: 10s
+    restart: on-failure:3
+    volumes:
+      - <<: *system-data-volume
+      - source: ./uois_bridge/index.html
+        target: /app/index.html
+        type: bind
+    depends_on:
+      - postgres_credentials
+      - spa_catalog
+    networks:
+      - net_visible
+      - net_entra_bridge
+      - net_bridge_catalog
+      - net_bridge_apollo
+      - net_bridge_postgres_credentials
+      - net_bridge_gql_ug
+
+  spa_catalog:
+    build:
+      context: .
+      dockerfile: spa_catalog/Dockerfile
+    networks:
+      - net_bridge_catalog
+
+  apollo:
+    image: hrbolek/apollo_federation
+    environment:
+      - PORT=3000
+      - |
+        SERVICES=
+        [
+          {"name": "ug", "url": "http://gql_ug:8000/gql"},
+          {"name": "office", "url": "http://gql_office:8000/gql"},
+          {"name": "granting", "url": "http://gql_granting:8000/gql"},
+          {"name": "projects", "url": "http://gql_projects:8000/gql"}
+        ]
+    healthcheck:
+      interval: 60s
+      retries: 3
+      start_period: 60s
+      timeout: 10s
+    restart: on-failure:3
+    ports:
+      - 33002:3000
+    deploy:
+      replicas: 1
+    depends_on:
+      - gql_ug
+      - gql_office
+      - gql_granting
+      - gql_projects
+    networks:
+      - net_bridge_apollo
+      - net_apollo_gql
+      - net_visible
+
+  gql_ug:
+    image: hrbolek/gql_ug:0.11.0
+    environment:
+      - POSTGRES_HOST=postgres_gql:5432
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=example
+      - POSTGRES_DB=data
+      - JWTPUBLICKEYURL=http://uois_bridge:8000/oauth/publickey
+      - JWTRESOLVEUSERPATHURL=http://uois_bridge:8000/oauth/userinfo
+      - DEMO=False
+      - DEMODATA=True
+    healthcheck:
+      test: "curl -f -H 'Content-Type: application/json' -X POST -d '{\"query\":\"query{__schema{types{name}}}\"}' http://localhost:8000/gql || exit 1"
+      interval: 60s
+      retries: 3
+      start_period: 60s
+      timeout: 10s
+    restart: on-failure:3
+    volumes:
+      - <<: *system-data-volume
+    depends_on:
+      - postgres_gql
+    networks:
+      - net_bridge_gql_ug
+      - net_apollo_gql
+      - net_gql_postgres_gql
+      - net_gql_ug
+      - net_gql_valkey
+
+  gql_office:
+    image: hrbolek/gql_office:0.11.0
+    environment:
+      - POSTGRES_HOST=postgres_gql:5432
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=example
+      - POSTGRES_DB=data
+      - GQLUG_ENDPOINT_URL=http://gql_ug:8000/gql
+      - DEMO=False
+      - DEMODATA=True
+    healthcheck:
+      test: "curl -f -H 'Content-Type: application/json' -X POST -d '{\"query\":\"query{__schema{types{name}}}\"}' http://localhost:8000/gql || exit 1"
+      interval: 60s
+      retries: 3
+      start_period: 60s
+      timeout: 10s
+    restart: on-failure:3
+    volumes:
+      - <<: *system-data-volume
+    depends_on:
+      - postgres_gql
+      - gql_ug
+    networks:
+      - net_apollo_gql
+      - net_gql_postgres_gql
+      - net_gql_ug
+      - net_gql_valkey
+
+  gql_granting:
+    image: hrbolek/gql_granting:0.11.0
+    environment:
+      - POSTGRES_HOST=postgres_gql:5432
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=example
+      - POSTGRES_DB=data
+      - GQLUG_ENDPOINT_URL=http://gql_ug:8000/gql
+      - DEMO=False
+      - DEMODATA=True
+    healthcheck:
+      test: "curl -f -H 'Content-Type: application/json' -X POST -d '{\"query\":\"query{__schema{types{name}}}\"}' http://localhost:8000/gql || exit 1"
+      interval: 60s
+      retries: 3
+      start_period: 60s
+      timeout: 10s
+    restart: on-failure:3
+    volumes:
+      - <<: *system-data-volume
+    depends_on:
+      - postgres_gql
+      - gql_ug
+    networks:
+      - net_apollo_gql
+      - net_gql_postgres_gql
+      - net_gql_ug
+      - net_gql_valkey
+
+  gql_projects:
+    image: hrbolek/gql_projects:0.11.0
+    environment:
+      - POSTGRES_HOST=postgres_gql:5432
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=example
+      - POSTGRES_DB=data
+      - GQLUG_ENDPOINT_URL=http://gql_ug:8000/gql
+      - DEMO=False
+      - DEMODATA=True
+    healthcheck:
+      test: "curl -f -H 'Content-Type: application/json' -X POST -d '{\"query\":\"query{__schema{types{name}}}\"}' http://localhost:8000/gql || exit 1"
+      interval: 60s
+      retries: 3
+      start_period: 60s
+      timeout: 10s
+    restart: on-failure:3
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+    volumes:
+      - <<: *system-data-volume
+    depends_on:
+      - postgres_gql
+      - gql_ug
+    networks:
+      - net_apollo_gql
+      - net_gql_postgres_gql
+      - net_gql_ug
+      - net_gql_valkey
+
+  postgres_gql:
+    image: postgres
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=example
+      - POSTGRES_DB=data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+    restart: on-failure:3
+    networks:
+      - net_gql_postgres_gql
+      - net_pgadmin_postgres_gql
+
+  postgres_credentials:
+    image: postgres
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=example
+      - POSTGRES_DB=data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+    restart: on-failure:3
+    networks:
+      - net_bridge_postgres_credentials
+      - net_pgadmin_postgres_credentials
+
+  pgadmin:
+    image: dpage/pgadmin4
+    restart: always
+    environment:
+      - PGADMIN_DEFAULT_EMAIL=anoyne@anywhere.com
+      - PGADMIN_DEFAULT_PASSWORD=example
+    healthcheck:
+      test: ["CMD", "wget", "-O", "-", "http://localhost:80/misc/ping"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+    networks:
+      - net_pgadmin_postgres_gql
+      - net_pgadmin_postgres_credentials
+
+  valkey:
+    image: valkey/valkey:9.0.3-alpine
+    restart: always
+    networks:
+      - net_gql_valkey
+
+networks:
+  # Vnejsi sit — publikovane porty a vstup z prohlizece.
+  net_visible:
+    internal: false
+
+  # entra -> uois_bridge
+  net_entra_bridge:
+    internal: true
+
+  # uois_bridge -> spa_catalog
+  net_bridge_catalog:
+    internal: true
+
+  # uois_bridge -> apollo
+  net_bridge_apollo:
+    internal: true
+
+  # uois_bridge -> postgres_credentials
+  net_bridge_postgres_credentials:
+    internal: true
+
+  # uois_bridge -> gql_ug (oauth publickey/userinfo)
+  net_bridge_gql_ug:
+    internal: true
+
+  # apollo -> vsechny gql_* subgraphy
+  net_apollo_gql:
+    internal: true
+
+  # gql_* -> postgres_gql
+  net_gql_postgres_gql:
+    internal: true
+
+  # gql_office, gql_granting, gql_projects -> gql_ug
+  net_gql_ug:
+    internal: true
+
+  # gql_* -> valkey
+  net_gql_valkey:
+    internal: true
+
+  # pgadmin -> postgres_gql
+  net_pgadmin_postgres_gql:
+    internal: true
+
+  # pgadmin -> postgres_credentials
+  net_pgadmin_postgres_credentials:
+    internal: true
+
+
+

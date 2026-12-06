@@ -46,7 +46,7 @@ flowchart TD
     Projects["gql_projects"]
     DB[("postgres_gql")]
 
-    Browser -->|"HTTP :33007"| Fake
+    Browser -->|"HTTP :33001"| Fake
     Fake -->|"Authenticated request<br/>x-ms-client-principal"| Bridge
     Bridge -->|"Catalog and SPA paths"| Catalog
     Bridge -->|"POST /api/gql<br/>internal JWT cookie"| Apollo
@@ -72,6 +72,39 @@ files. The catalog has no database or identity provider of its own.
 
 The Compose file also defines `postgres_credentials`, `pgadmin`, and `valkey`;
 they are omitted from the request-flow diagram.
+
+### Two Entra variants
+
+The fake Entra stack exists in two variants that publish the same ports and
+can therefore replace each other (and `docker-compose.hk2026.yml`) without
+changing client configuration:
+
+| File | Networks | Published ports |
+| --- | --- | --- |
+| [`docker-compose.entra.yml`](./docker-compose.entra.yml) | default project network only | 33001–33006, 5432, 5433, 31122, 31123 |
+| [`docker-compose.entra.hardening.yml`](./docker-compose.entra.hardening.yml) | one internal network per service pair | 33001 (entra), 33002 (apollo) |
+
+The plain variant mirrors `docker-compose.hk2026.yml`: every service shares the
+default network and all ports are published, so the two stacks are
+interchangeable. Use it for development and debugging.
+
+The hardening variant gives each communicating pair its own `internal: true`
+network, so a container can only resolve the services it actually talks to.
+Only the two browser entry points are published; databases, pgAdmin, Valkey
+and the subgraphs stay inside the Compose network. Use it when you want to
+demonstrate or test least-privilege networking.
+
+```bash
+docker compose -f docker-compose.entra.yml up -d
+docker compose -f docker-compose.entra.hardening.yml up -d
+```
+
+Docker bridge networks are bidirectional, so a pair that must talk to each
+other can also initiate a connection in the opposite direction. The hardening
+variant therefore reduces reachability, not direction. It also removes the
+`5432`, `5433`, `31122` and `31123` host ports; connect to the databases from
+inside the network (for example through `pgadmin`, which is reachable only
+from the Compose network as well) or temporarily publish them.
 
 ## Security
 
@@ -157,7 +190,7 @@ proxy in front of the catalog; the catalog itself performs no authentication.
 The standalone [SPA catalog](./spa_catalog/) serves the same configuration and
 HTML files without an identity provider or database. In
 [docker-compose.entra.yml](./docker-compose.entra.yml), fake Entra is the
-browser entry point on port 33007; the internal bridge handles `/api/gql` and
+browser entry point on port 33001; the internal bridge handles `/api/gql` and
 forwards catalog requests to the catalog service. The bridge's `LOGOUT_URL`
 points to the fake provider's logout endpoint. Neither the bridge nor the
 catalog is published directly. Other Compose files use published legacy
@@ -213,7 +246,16 @@ The repository contains several independent Compose configurations:
 - [`docker-compose.hk2026.yml`](./docker-compose.hk2026.yml): the original
   frontend with UG, office, granting, and projects subgraphs.
 - [`docker-compose.entra.yml`](./docker-compose.entra.yml): the fake Entra,
-  bridge, and standalone catalog setup shown above.
+  bridge, and standalone catalog setup shown above. Uses the default network
+  and publishes the same ports as `docker-compose.hk2026.yml`, so the two
+  stacks can replace each other.
+- [`docker-compose.entra.hardening.yml`](./docker-compose.entra.hardening.yml):
+  the same stack with one internal network per service pair. Publishes only
+  the browser entry points (33001, 33002).
+- [`docker-compose.entra.online.yml`](./docker-compose.entra.online.yml): the
+  same stack built entirely from registry images (`hrbolek/uois_bridge:latest`,
+  `hrbolek/spa-catalog:latest`). Publishes the bridge on 33008 so a gql
+  subgraph under development can validate the login cookie.
 
 Review the selected file, its demo settings, exposed ports, and database
 configuration before starting it. In particular, demo initialization may
@@ -225,11 +267,55 @@ docker compose -f docker-compose.entra.yml config
 docker compose -f docker-compose.entra.yml up --build
 ```
 
+For the isolated-network variant, substitute the file name:
+
+```bash
+docker compose -f docker-compose.entra.hardening.yml up --build
+```
+
+The registry-only variant needs no build step:
+
+```bash
+docker compose -f docker-compose.entra.online.yml up -d
+```
+
+### Developing a subgraph against the stack
+
+The login cookie `authorization` set by the bridge **is** the internal RS256
+JWT. A subgraph under development can therefore validate it against the
+running stack without any extra identity provider.
+
+`docker-compose.entra.online.yml` publishes the bridge on port 33008 for this
+purpose. Start the development container with:
+
+```yaml
+environment:
+  - JWTPUBLICKEYURL=http://host.docker.internal:33008/oauth/publickey
+  - JWTRESOLVEUSERPATHURL=http://host.docker.internal:33008/oauth/userinfo
+```
+
+When the subgraph runs directly on the host, use `http://localhost:33008/...`
+instead. Send each request with `Cookie: authorization=<jwt>`; the subgraph
+verifies the signature locally and fetches `/oauth/userinfo` with
+`Authorization: Bearer <access_token>` on first use, exactly like the
+subgraphs inside the stack.
+
+Verified behaviour: a cookie obtained from `http://localhost:33001/login`
+returns the correct user and roles in a newly started container, and a request
+without the cookie fails with `UGWhoAmIExtension: Unauthenticated`.
+
+Use `curl.exe` for host-side tests. PowerShell `Invoke-RestMethod` can split
+the ~770-character cookie header and produce a spurious authentication error.
+
+Both variants use the same Compose project name, so stop one before starting
+the other. They also share the same host ports, which prevents running them
+side by side.
+
 The bridge service was renamed from `frontend` to `uois_bridge`. When updating
 an existing Compose project, the old `frontend` container may remain as an
 orphan; review it before removing it.
 
-The browser entry point is `http://localhost:33007/`. The stack does not
+The browser entry point is `http://localhost:33001/`. The stack does not
 configure durable named volumes for its PostgreSQL databases; plan persistence
 explicitly before using data that must survive container replacement.
 
@@ -265,12 +351,45 @@ leave only some images or registries updated. Tags can be moved and dependencies
 are not locked; use the resulting image digests for reproducible deployments.
 The workflow does not provide an end-to-end deployment test.
 
+### Image builds
+
+All published images are multi-architecture (`linux/amd64` and `linux/arm64`)
+and built for Python 3.12, 3.13 and 3.14. The default tag uses Python 3.13 on
+bookworm; the other variants carry a `-py<version>-<suite>` suffix.
+
+The Dockerfiles use a multi-stage build so the runtime image contains no
+compiler toolchain:
+
+| Image | Before | After | Main change |
+| --- | --- | --- | --- |
+| `gql_ug` | 1.09 GB | 541 MB | data files excluded, venv, no curl |
+| `gql_granting` | 1.16 GB | 535 MB | same |
+| `gql_office` | 971 MB | 543 MB | same |
+| `gql_projects` | 883 MB | 536 MB | same |
+| `apollo_federation` | 377 MB | 335 MB | `--omit=dev`, no pm2, no `chown -R` |
+| `uois_bridge` | 287 MB | 286 MB | multi-stage, no toolchain |
+| `spa-catalog` | 242 MB | 247 MB | healthcheck added |
+
+The subgraph images no longer contain `systemdata*.json` (150–200 MB). Only
+`systemdata.min.json` (30 kB, type lists) is copied as `/app/systemdata.json`,
+so a container starts even without a mounted volume. The full demo data is
+mounted by Compose as before.
+
+`strawberry-graphql` and `graphql-core` are pinned in the subgraph
+`requirements.txt`. Without the pin, a fresh build resolves a newer Strawberry
+whose `SchemaExtension` API is incompatible with `uoishelpers`, and the
+subgraph fails at startup with
+`UGWhoAmIExtension.__init__() missing 1 required positional argument`.
+
+Healthchecks use Python instead of `curl`, which removes a 24 MB layer from
+each subgraph image.
+
 ### Locust smoke and load testing
 
 The fake user `john.newbie@world.com` maps to local user
 `51d101a0-81f1-44ca-8366-6cf51432e8d6`. In the HK2026 seed this user has
 the `administrator` role for the university. Select **John Newbie** at
-`http://localhost:33007/login`; fake login does not require a password.
+`http://localhost:33001/login`; fake login does not require a password.
 The fake user's Entra role claims are separate from the local database roles.
 
 The standalone [Locust Compose file](./locust/docker-compose.locust.yml)

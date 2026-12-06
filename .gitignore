@@ -30,3 +30,4 @@ _extradata
 *.pyc
 **/.pytest_cache
 **/.venv
+**/.code-workspace

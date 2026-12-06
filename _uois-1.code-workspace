@@ -1,0 +1,31 @@
+{
+	"folders": [
+        {
+            "path": "."
+        },
+        {
+            "path": "../_uois_2023/gql_ug"
+        },
+        {
+            "path": "../easy_entra_id"
+        },
+        {
+            "path": "../_uois_2023/apollo_federation"
+        },
+        {
+            "path": "../_uois_2023/gql_office"
+        },
+        {
+            "path": "../_uois_2023/gql_granting"
+        },
+        {
+            "path": "../_uois_2023/gql_projects"
+        },
+        {
+            "path": "../vitejs/frontendui"
+        }
+    ],
+    "settings": {
+        "vscode-graphql-execution.showExecCodelens": true
+    }
+}

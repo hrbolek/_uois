@@ -31,6 +31,10 @@ arrive through `uois_bridge` and applications use `/api/gql`.
    docker compose -f docker-compose.entra.yml up -d spa_catalog
    ```
 
+   The same commands work with `docker-compose.entra.hardening.yml`; the
+   catalog is not published in either variant and is reached through the
+   bridge.
+
 5. Through the configured entry point, check the card at `/index`, the
    application at `/myapp/`, any client-side route after refresh, its browser
    console and network requests, and an authenticated GraphQL query.

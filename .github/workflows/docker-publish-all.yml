@@ -1,4 +1,4 @@
-name: Build and Publish UOIS GQL Docker Images
+﻿name: Build and Publish UOIS GQL Docker Images
 
 on:
   workflow_dispatch:
@@ -6,13 +6,13 @@ on:
       version:
         description: 'Version tag for Docker images'
         required: true
-        default: '1.0.0'
+        default: '0.12.0'
       additional_tag:
         description: 'Optional additional tag for Docker images'
         required: false
         default: ''
       include_file:
-        description: 'Select the file to include in the Docker build'
+        description: 'Seed file copied into each image as systemdata.json'
         required: true
         type: choice
         options:
@@ -21,64 +21,178 @@ on:
             - systemdata.rnd0.json
             - systemdata.all.json
         default: systemdata.min.json
+      platforms:
+        description: 'Target platforms'
+        required: true
+        type: choice
+        options:
+            - linux/amd64,linux/arm64
+            - linux/amd64
+            - linux/arm64
+        default: linux/amd64,linux/arm64
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-all-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        repo:
+          - gql_ug
+          - gql_office
+          - gql_granting
+          - gql_projects
+          - gql_facilities
+          - gql_events
+          - gql_lessons
+          - gql_admissions
+          - gql_externalids
+        base:
+          - id: py3.12-bookworm
+            python_image: python:3.12-slim-bookworm
+            python_version: "3.12"
+            default: false
+          - id: py3.13-bookworm
+            python_image: python:3.13-slim-bookworm
+            python_version: "3.13"
+            default: true
+          - id: py3.14-bookworm
+            python_image: python:3.14-slim-bookworm
+            python_version: "3.14"
+            default: false
+          - id: py3.14-trixie
+            python_image: python:3.14-slim-trixie
+            python_version: "3.14"
+            default: false
+
     env:
       DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
       DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+      REPO: ${{ matrix.repo }}
+      BASE_ID: ${{ matrix.base.id }}
+      DEFAULT_BASE: ${{ matrix.base.default }}
+      PYTHON_IMAGE: ${{ matrix.base.python_image }}
+      PYTHON_VERSION: ${{ matrix.base.python_version }}
+      VERSION: ${{ github.event.inputs.version }}
+      ADDITIONAL_TAG: ${{ github.event.inputs.additional_tag }}
+      INCLUDE_FILE: ${{ github.event.inputs.include_file }}
+      PLATFORMS: ${{ github.event.inputs.platforms }}
+
     steps:
       - name: Checkout this repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Define repository list
-        id: define_repos
-        run: |
-          echo "REPO_LIST=gql_ug,gql_office,gql_facilities,gql_events,gql_lessons,gql_admissions,gql_granting,gql_externalids,gql_projects" >> $GITHUB_ENV
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
 
-      - name: Authenticate Docker Hub
-        run: |
-          echo "${DOCKER_PASSWORD}" | docker login -u "${DOCKER_USERNAME}" --password-stdin
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
-      - name: Clone, Build, and Push Docker Images
+      - name: Clone ${{ matrix.repo }}
         run: |
+          set -euo pipefail
           mkdir -p cloned_repos
-          IFS=',' read -r -a repos <<< "${REPO_LIST}"
-          include_file="${{ github.event.inputs.include_file }}"
-          for repo in "${repos[@]}"; do
-            echo "Cloning repository: $repo"
-            git clone --depth 1 https://github.com/${DOCKER_USERNAME}/$repo.git cloned_repos/$repo
+          git clone --depth 1 "https://github.com/${DOCKER_USERNAME}/${REPO}.git" "cloned_repos/${REPO}"
 
-            if [ -f "cloned_repos/$repo/Dockerfile" ]; then
-              # Sanitize repository name to ensure valid Docker image name
-              sanitized_repo_name=$(echo "$repo" | sed 's/^_//;s/[^a-z0-9_.-]//g')
+      - name: Prepare build context
+        run: |
+          set -euo pipefail
+          ctx="cloned_repos/${REPO}"
+          if [ ! -f "${ctx}/Dockerfile" ]; then
+            echo "No Dockerfile in ${REPO}, skipping"
+            echo "SKIP=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          # Seed file: the Dockerfile copies systemdata.min.json. When a
+          # different seed is requested, overwrite it in the build context.
+          if [ "${INCLUDE_FILE}" != "systemdata.min.json" ]; then
+            echo "Using ${INCLUDE_FILE} as systemdata.min.json"
+            cp "${INCLUDE_FILE}" "${ctx}/systemdata.min.json"
+          fi
 
-              # Copy systemdata.json into the cloned repository
-              echo "Copying $include_file to $repo"
-              cp "$include_file" cloned_repos/$repo/
+      - name: Log in to Docker Hub
+        if: env.SKIP != 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
 
-              image_name="${DOCKER_USERNAME}/${sanitized_repo_name}"
-              version="${{ github.event.inputs.version }}"
-              additional_tag="${{ github.event.inputs.additional_tag }}"
+      - name: Log in to GHCR
+        if: env.SKIP != 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
 
-              echo "Building Docker image: $image_name"
-              docker build -t $image_name:latest -t $image_name:$version cloned_repos/$repo
-
-              # Apply optional additional tag if provided
-              if [ ! -z "$additional_tag" ]; then
-                echo "Applying additional tag: $additional_tag"
-                docker tag $image_name:latest $image_name:$additional_tag
+      - name: Prepare image tags
+        if: env.SKIP != 'true'
+        id: tags
+        shell: bash
+        run: |
+          set -euo pipefail
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          HUB_USER="${DOCKER_USERNAME,,}"
+          tags=()
+          for image in "${HUB_USER}/${REPO}" "ghcr.io/${OWNER}/${REPO}"; do
+            tags+=("${image}:${VERSION}-${BASE_ID}")
+            if [[ "${DEFAULT_BASE}" == "true" ]]; then
+              tags+=("${image}:${VERSION}" "${image}:latest")
+              if [[ -n "${ADDITIONAL_TAG}" ]]; then
+                tags+=("${image}:${ADDITIONAL_TAG}")
               fi
-
-              echo "Pushing Docker image: $image_name"
-              docker push $image_name:latest
-              docker push $image_name:$version
-
-              # Push additional tag if provided
-              if [ ! -z "$additional_tag" ]; then
-                docker push $image_name:$additional_tag
-              fi
-            else
-              echo "No Dockerfile found in $repo, skipping..."
             fi
           done
+          {
+            echo "images<<EOF"
+            printf '%s\n' "${tags[@]}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      # Kontrolni build jen pro amd64, aby sel image nacist do lokalniho daemonu.
+      - name: Build for check
+        if: env.SKIP != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: cloned_repos/${{ matrix.repo }}
+          file: cloned_repos/${{ matrix.repo }}/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: publish-check:${{ matrix.repo }}-${{ matrix.base.id }}
+          build-args: |
+            PYTHON_IMAGE=${{ matrix.base.python_image }}
+
+      - name: Check Python version and application import
+        if: env.SKIP != 'true'
+        env:
+          LOCAL_IMAGE: publish-check:${{ matrix.repo }}-${{ matrix.base.id }}
+        run: |
+          docker run --rm --entrypoint python -e DEMO=False "$LOCAL_IMAGE" \
+            -c 'import importlib, sys; assert sys.version_info[:2] == tuple(map(int, sys.argv[1].split("."))), sys.version; importlib.import_module("main")' \
+            "$PYTHON_VERSION"
+
+      - name: Build and push (multi-arch)
+        if: env.SKIP != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: cloned_repos/${{ matrix.repo }}
+          file: cloned_repos/${{ matrix.repo }}/Dockerfile
+          platforms: ${{ github.event.inputs.platforms }}
+          push: true
+          tags: ${{ steps.tags.outputs.images }}
+          build-args: |
+            PYTHON_IMAGE=${{ matrix.base.python_image }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.base.name=${{ matrix.base.python_image }}
