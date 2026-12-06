@@ -49,11 +49,11 @@ jobs:
           - gql_office
           - gql_granting
           - gql_projects
-          - gql_facilities
-          - gql_events
-          - gql_lessons
-          - gql_admissions
-          - gql_externalids
+        #   - gql_facilities
+        #   - gql_events
+        #   - gql_lessons
+        #   - gql_admissions
+        #   - gql_externalids
         base:
           - id: py3.12-bookworm
             python_image: python:3.12-slim-bookworm
