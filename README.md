@@ -351,6 +351,23 @@ leave only some images or registries updated. Tags can be moved and dependencies
 are not locked; use the resulting image digests for reproducible deployments.
 The workflow does not provide an end-to-end deployment test.
 
+### Bulk subgraph build
+
+The [bulk build workflow](./.github/workflows/docker-publish-all.yml) clones the
+`gql_*` repositories and builds all of them in one run. It publishes to Docker
+Hub only.
+
+GHCR is intentionally omitted. A GHCR package belongs to the repository that
+published it first, and `GITHUB_TOKEN` from `_uois` cannot write to packages
+owned by other repositories — the push fails with
+`denied: permission_denied: write_package`. Each `gql_*` repository has its own
+`docker-publish.yml` that publishes to its own GHCR package, so the bulk build
+does not need to duplicate that.
+
+Run it from **Actions → Build and Publish UOIS GQL Docker Images** with the
+version tag (for example `0.12.0`), the seed file, and the target platforms.
+The matrix covers 9 repositories × 4 Python variants.
+
 ### Image builds
 
 All published images are multi-architecture (`linux/amd64` and `linux/arm64`)

@@ -33,7 +33,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: publish-all-${{ github.ref }}
@@ -127,32 +126,26 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Log in to GHCR
-        if: env.SKIP != 'true'
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-
       - name: Prepare image tags
         if: env.SKIP != 'true'
         id: tags
         shell: bash
         run: |
           set -euo pipefail
-          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          # GHCR se zde nepouziva. Kazdy gql_* repozitar ma vlastni
+          # docker-publish.yml, ktery publikuje do sveho GHCR balicku.
+          # GITHUB_TOKEN z _uois nema pravo zapisovat do balicku jinych
+          # repozitaru (permission_denied: write_package).
           HUB_USER="${DOCKER_USERNAME,,}"
           tags=()
-          for image in "${HUB_USER}/${REPO}" "ghcr.io/${OWNER}/${REPO}"; do
-            tags+=("${image}:${VERSION}-${BASE_ID}")
-            if [[ "${DEFAULT_BASE}" == "true" ]]; then
-              tags+=("${image}:${VERSION}" "${image}:latest")
-              if [[ -n "${ADDITIONAL_TAG}" ]]; then
-                tags+=("${image}:${ADDITIONAL_TAG}")
-              fi
+          image="${HUB_USER}/${REPO}"
+          tags+=("${image}:${VERSION}-${BASE_ID}")
+          if [[ "${DEFAULT_BASE}" == "true" ]]; then
+            tags+=("${image}:${VERSION}" "${image}:latest")
+            if [[ -n "${ADDITIONAL_TAG}" ]]; then
+              tags+=("${image}:${ADDITIONAL_TAG}")
             fi
-          done
+          fi
           {
             echo "images<<EOF"
             printf '%s\n' "${tags[@]}"
@@ -206,7 +199,9 @@ jobs:
           build-args: |
             PYTHON_IMAGE=${{ matrix.base.python_image }}
           labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.source=https://github.com/${{ env.DOCKER_USERNAME }}/${{ matrix.repo }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.base.name=${{ matrix.base.python_image }}
+
+
 
