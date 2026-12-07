@@ -1,0 +1,3 @@
+# pgpass pro pgAdmin. Format: host:port:database:user:password
+postgres_gql:5432:*:postgres:example
+postgres_credentials:5432:*:postgres:example

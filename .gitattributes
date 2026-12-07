@@ -1,0 +1,2 @@
+# pgpass a dalsi konfigurace musi zustat s LF, jinak je libpq neprecte.
+pgadmin/pgpass text eol=lf

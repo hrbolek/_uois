@@ -106,6 +106,35 @@ variant therefore reduces reachability, not direction. It also removes the
 inside the network (for example through `pgadmin`, which is reachable only
 from the Compose network as well) or temporarily publish them.
 
+### Semester stack with preconfigured pgAdmin
+
+[`docker-compose.ZS202627.yml`](./docker-compose.ZS202627.yml) is the stack for
+the 2026/27 winter semester. It uses the `0.12.0` images produced by the bulk
+build, keeps the same port layout as the other variants, and adds a pgAdmin
+that already knows both databases.
+
+```bash
+docker compose -f docker-compose.ZS202627.yml up -d
+```
+
+Open <http://localhost:31122> and sign in as `anoyne@anywhere.com` / `example`.
+`Servers → UOIS` already contains `postgres_gql` and `postgres_credentials`;
+expanding either one connects without asking for a password.
+
+Two files make that work:
+
+| File | Purpose |
+| --- | --- |
+| [`pgadmin/servers.json`](./pgadmin/servers.json) | server definitions, loaded on every start because `PGADMIN_REPLACE_SERVERS_ON_STARTUP=True` |
+| [`pgadmin/pgpass`](./pgadmin/pgpass) | `host:port:database:user:password` lines, referenced by `passfile` in each server's `ConnectionParameters` |
+
+Both files must be UTF-8 **without a BOM**; pgAdmin rejects a BOM with
+`Unexpected UTF-8 BOM`. The `pgadmin` service overrides the image entrypoint to
+copy `pgpass` into the user's storage directory with mode `600` on every start,
+because the upstream entrypoint only does that during the first initialisation
+of the volume and a Windows bind mount would otherwise leave it at `777`,
+which libpq refuses to read.
+
 ## Security
 
 In the fake Entra setup, the browser selects a fake user at `/login` and

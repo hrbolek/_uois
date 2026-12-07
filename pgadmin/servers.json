@@ -1,0 +1,32 @@
+{
+    "Servers": {
+        "1": {
+            "Name": "postgres_gql",
+            "Group": "UOIS",
+            "Host": "postgres_gql",
+            "Port": 5432,
+            "MaintenanceDB": "data",
+            "Username": "postgres",
+            "Comment": "Databaze domenovych dat vsech gql_* subgraphu.",
+            "ConnectionParameters": {
+                "sslmode": "prefer",
+                "connect_timeout": 10,
+                "passfile": ".pgpass"
+            }
+        },
+        "2": {
+            "Name": "postgres_credentials",
+            "Group": "UOIS",
+            "Host": "postgres_credentials",
+            "Port": 5432,
+            "MaintenanceDB": "data",
+            "Username": "postgres",
+            "Comment": "Databaze uzivatelskych uctu (uois_bridge).",
+            "ConnectionParameters": {
+                "sslmode": "prefer",
+                "connect_timeout": 10,
+                "passfile": ".pgpass"
+            }
+        }
+    }
+}
